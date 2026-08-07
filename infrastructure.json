@@ -1,18 +1,21 @@
 {
-    "Parameters" : {
-        "ProjectName" : {
-            "Type" : "String",
-            "Default" : "remote-dev-machine"
+    "Parameters": {
+        "ProjectName": {
+            "Type": "String",
+            "Default": "remote-dev-machine"
         }
     },
-    "Resources" : {
+    "Resources": {
         "DevelopmentInstance": {
             "Type": "AWS::EC2::Instance",
             "Properties": {
                 "ImageId": "ami-03b4905c5f84d954b",
-                "InstanceType": "t3a.xlarge",
+                "InstanceType": "t3a.large",
                 "KeyName": "development-machine",
-                "IamInstanceProfile" : { "Ref" : "InstanceProfile" },
+                "IamInstanceProfile": {
+                    "Ref": "InstanceProfile"
+                },
+                "PropagateTagsToVolumeOnCreation": true,
                 "HibernationOptions": {
                     "Configured": false
                 },
@@ -28,14 +31,24 @@
                             "DeleteOnTermination": true,
                             "Encrypted": true,
                             "VolumeSize": 40,
-                            "VolumeType" : "gp3"
+                            "VolumeType": "gp3"
                         }
                     }
                 ],
                 "Tags": [
                     {
                         "Key": "Name",
-                        "Value": { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "instance" ] ] }
+                        "Value": {
+                            "Fn::Join": [
+                                "-",
+                                [
+                                    {
+                                        "Ref": "ProjectName"
+                                    },
+                                    "instance"
+                                ]
+                            ]
+                        }
                     }
                 ],
                 "UserData": {
@@ -71,8 +84,18 @@
             "Type": "AWS::EC2::SecurityGroup",
             "Properties": {
                 "VpcId": "vpc-d6f18eb1",
-                "GroupName": { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "security-group" ] ] },
-                "GroupDescription" : "Locked down security group for the dev machine",
+                "GroupName": {
+                    "Fn::Join": [
+                        "-",
+                        [
+                            {
+                                "Ref": "ProjectName"
+                            },
+                            "security-group"
+                        ]
+                    ]
+                },
+                "GroupDescription": "Locked down security group for the dev machine",
                 "SecurityGroupEgress": [
                     {
                         "CidrIp": "0.0.0.0/0",
@@ -98,7 +121,17 @@
                 "Tags": [
                     {
                         "Key": "Name",
-                        "Value": { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "instance" ] ] }
+                        "Value": {
+                            "Fn::Join": [
+                                "-",
+                                [
+                                    {
+                                        "Ref": "ProjectName"
+                                    },
+                                    "instance"
+                                ]
+                            ]
+                        }
                     }
                 ]
             }
@@ -112,7 +145,17 @@
                 "Tags": [
                     {
                         "Key": "Name",
-                        "Value": { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "elastic-ip" ] ] }
+                        "Value": {
+                            "Fn::Join": [
+                                "-",
+                                [
+                                    {
+                                        "Ref": "ProjectName"
+                                    },
+                                    "elastic-ip"
+                                ]
+                            ]
+                        }
                     }
                 ]
             }
@@ -120,7 +163,17 @@
         "IAMAdminRole": {
             "Type": "AWS::IAM::Role",
             "Properties": {
-                "RoleName" : { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "role" ] ] },
+                "RoleName": {
+                    "Fn::Join": [
+                        "-",
+                        [
+                            {
+                                "Ref": "ProjectName"
+                            },
+                            "role"
+                        ]
+                    ]
+                },
                 "AssumeRolePolicyDocument": {
                     "Version": "2012-10-17",
                     "Statement": [
@@ -143,11 +196,25 @@
                 ]
             }
         },
-        "InstanceProfile" : {
-            "Type" : "AWS::IAM::InstanceProfile",
-            "Properties" : {
-                "InstanceProfileName" : { "Fn::Join" : [ "-", [ { "Ref" : "ProjectName" }, "instance-profile" ] ] },
-                "Roles" : [ { "Ref" : "IAMAdminRole" } ]
+        "InstanceProfile": {
+            "Type": "AWS::IAM::InstanceProfile",
+            "Properties": {
+                "InstanceProfileName": {
+                    "Fn::Join": [
+                        "-",
+                        [
+                            {
+                                "Ref": "ProjectName"
+                            },
+                            "instance-profile"
+                        ]
+                    ]
+                },
+                "Roles": [
+                    {
+                        "Ref": "IAMAdminRole"
+                    }
+                ]
             }
         }
     }

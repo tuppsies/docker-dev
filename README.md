@@ -23,22 +23,22 @@ The Docker container contains a number of tools that I find useful for software 
 In the `infrastructure.json` file you'll find a CloudFormation template to setup a remote development environment.
 It will deploy the following:
 
-- An EC2 instance
+- An EC2 instance (including gp3 volume)
 - A Security Group (only allowing SSH with a key)
 - An IAM Role providing the EC2 instance with AWS admin permissions
 - An Elastic IP attached to the EC2 instance.
 
 When the instance is launched the Docker image is automatically built as part of the user data script. You can then use [remote SSH in vscode](https://code.visualstudio.com/docs/remote/ssh) to connect to the EC2 instance and then run and enter the Docker container.
 
-Note that if you destroy and re-deploy the CloudFormation stack it will generate a new Elastic IP and so you will have to update your VS Code settings.
-
-### To deploy the CloudFormation template
-
-`aws cloudformation deploy --stack-name remote-dev-machine --template-file infrastructure.json --capabilities CAPABILITY_NAMED_IAM --tags Project=Development-Machine`
+Note that if you destroy and re-deploy the CloudFormation stack it will generate a new Elastic IP and so you will have to update your VS Code settings (as well as destroy your gp3 volume).
 
 ### To create a CloudFormation change set
 
 `aws cloudformation create-change-set --template-body file://infrastructure.json --stack-name remote-dev-machine --capabilities CAPABILITY_NAMED_IAM --change-set-name [name]`
+
+### To deploy the CloudFormation template (warning this will make updates including replacement!)
+
+`aws cloudformation deploy --stack-name remote-dev-machine --template-file infrastructure.json --capabilities CAPABILITY_NAMED_IAM --tags Project=Development-Machine`
 
 ### To destroy the CloudFormation template
 
