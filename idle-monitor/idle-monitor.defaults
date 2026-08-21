@@ -1,0 +1,12 @@
+# /etc/default/idle-monitor
+# Uncomment and tune after a day or two of observation.
+
+IDLE_LIMIT_MIN=20
+RX_THRESHOLD_BYTES=32768
+CPU_THRESHOLD_PCT=8
+PTY_GRACE_SEC=600
+SHUTDOWN_DELAY_MIN=2
+
+# Set to 1 to log decisions without ever powering off. Recommended for the
+# first day so you can calibrate thresholds against real usage.
+#DRY_RUN=1
