@@ -1,7 +1,7 @@
 # idle-monitor
 
 Automatically shuts down an EC2 development instance when it hasn't actually
-been used for a while, so it stops costing money overnight.
+been used for a while, so it stops costing money when not in use.
 
 Built for a box whose only job is to be SSH'd into — from VS Code Remote, from
 Claude Code running on a laptop, or from a plain terminal.
@@ -42,14 +42,14 @@ Every 5 minutes, the script samples several independent signals. If **any** of
 them fire, it stamps a `last-active` timestamp. Once the gap between now and
 `last-active` exceeds the limit (default 30 minutes), it powers off.
 
-| Signal                                           | What it catches                                                            | How it's measured                  |
-| ------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------- |
-| Bytes **received** on port 22 since the last run | Keystrokes, file saves, agent commands, VS Code syncs                      | Per-socket counters from `ss -tin` |
-| A new SSH connection appeared                    | You just reconnected                                                       | Connection count from `ss -tn`     |
-| Non-idle CPU above a threshold                   | Builds, tests, `tsc`, deploys                                              | Delta on `/proc/stat`              |
-| A pty was read from or written to recently       | Classic interactive shell use                                              | `atime`/`mtime` on `/dev/pts/*`    |
-| A named long-running job is present              | `terraform apply` or `sst deploy` sitting at 0% CPU waiting on the network | `pgrep -f` against a pattern       |
-| A manual lock file with a future deadline        | "I know this looks idle, leave it alone"                                   | The `keep-awake` command           |
+| Signal                                                   | What it catches                                                            | How it's measured                  |
+| -------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------- |
+| Bytes **received** on port 22 since the last run         | Keystrokes, file saves, agent commands, VS Code syncs                      | Per-socket counters from `ss -tin` |
+| A new SSH connection appeared                            | You just reconnected                                                       | Connection count from `ss -tn`     |
+| Non-idle CPU above a threshold                           | Builds, tests, `tsc`, deploys                                              | Delta on `/proc/stat`              |
+| A pty was read from or written to recently               | Classic interactive shell use                                              | `atime`/`mtime` on `/dev/pts/*`    |
+| (Currently disabled) A named long-running job is present | `terraform apply` or `sst deploy` sitting at 0% CPU waiting on the network | `pgrep -f` against a pattern       |
+| A manual lock file with a future deadline                | "I know this looks idle, leave it alone"                                   | The `keep-awake` command           |
 
 The byte counter is the closest practical equivalent to "detect keystrokes"
 without doing anything invasive. An idle SSH keepalive is around 100 bytes; a
@@ -139,9 +139,6 @@ aws ec2 modify-instance-attribute \
   --instance-id i-xxxxxxxxxxxx \
   --instance-initiated-shutdown-behavior stop
 ```
-
-**Disable any existing shutdown cron job**, or the two will fight. Comment out
-or delete the old entry in `/etc/crontab`.
 
 ## Installation
 

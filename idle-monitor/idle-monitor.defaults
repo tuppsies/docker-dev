@@ -1,7 +1,7 @@
 # /etc/default/idle-monitor
 # Uncomment and tune after a day or two of observation.
 
-IDLE_LIMIT_MIN=20
+IDLE_LIMIT_MIN=30
 RX_THRESHOLD_BYTES=32768
 CPU_THRESHOLD_PCT=8
 PTY_GRACE_SEC=600
