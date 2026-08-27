@@ -66,13 +66,13 @@
                                 "systemctl start docker.service\n",
                                 "usermod -aG docker ec2-user\n",
                                 "docker build --no-cache --rm -t dev /home/ec2-user/repos/docker-dev/\n",
-                                "cp /home/ec2-user/repos/docker-dev/shutdown-if-inactive.sh /home/shutdown-if-inactive.sh\n",
-                                "chmod +x /home/shutdown-if-inactive.sh\n",
                                 "runuser -u ec2-user -- ssh-keygen -t ed25519 -N '' -C 'tupperwarec@hotmail.com' -f /home/ec2-user/.ssh/id_ed25519\n",
-                                "sudo yum install cronie -y\n",
-                                "sudo systemctl enable crond.service\n",
-                                "sudo systemctl start crond.service\n",
-                                "(echo '*/15 * * * * sudo /home/shutdown-if-inactive.sh >> /tmp/shutdown-log.txt 2>&1')| crontab -\n",
+                                "cp /home/ec2-user/repos/docker-dev/idle-monitor/* /home/\n",
+                                "install -m 0755 /home/idle-monitor /home/keep-awake /usr/local/bin/\n",
+                                "cp /home/idle-monitor.service /home/idle-monitor.timer /etc/systemd/system/\n",
+                                "cp /home/idle-monitor.defaults /etc/default/idle-monitor\n",
+                                "systemctl daemon-reload\n",
+                                "systemctl enable --now idle-monitor.timer\n",
                                 "chown -R ec2-user /home/ec2-user/repos/"
                             ]
                         ]
@@ -180,13 +180,9 @@
                         {
                             "Effect": "Allow",
                             "Principal": {
-                                "Service": [
-                                    "ec2.amazonaws.com"
-                                ]
+                                "Service": ["ec2.amazonaws.com"]
                             },
-                            "Action": [
-                                "sts:AssumeRole"
-                            ]
+                            "Action": ["sts:AssumeRole"]
                         }
                     ]
                 },

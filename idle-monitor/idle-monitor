@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+#
+# idle-monitor -- power off this EC2 dev box when it hasn't actually been *used*.
+#
+# Why not "is there an ESTABLISHED ssh connection?":
+#   VS Code Remote, Claude Code, mosh, autossh and ssh ControlPersist masters all
+#   hold TCP sessions open indefinitely with nobody at the keyboard. Connection
+#   liveness != usage.
+#
+# Instead: sample several signals of real work each run. If ANY fire, stamp
+# "last active = now". Power off once now - last_active exceeds the limit.
+#
+# Signals:
+#   1. Bytes received on port 22 since the last run (keystrokes, file saves,
+#      agent traffic). Keepalives are ~100 bytes; real interaction is not.
+#   2. A new SSH connection appeared since the last run.
+#   3. Non-idle CPU above a threshold (builds, tests, tsc, deploys).
+#   4. A pty with recent read/write activity (what `w`'s IDLE column uses).
+#   5. (Disabled) A named long-running job that may legitimately sit at 0% CPU waiting on
+#      the network (terraform apply, sst deploy, cdk deploy, apt, docker build).
+#   6. A manual keep-awake lock, set with the companion `keep-awake` script.
+#
+# State lives in /run (tmpfs), so it is wiped on every boot. That gives a free
+# grace period of IDLE_LIMIT_MIN after each start, with no special-casing.
+#
+# Install:
+#   sudo install -m 0755 idle-monitor /usr/local/bin/idle-monitor
+#   sudo install -m 0755 keep-awake   /usr/local/bin/keep-awake
+#   sudo cp idle-monitor.service idle-monitor.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now idle-monitor.timer
+#
+# Watch it:  journalctl -u idle-monitor -f
+
+set -o nounset -o errexit -o pipefail
+
+# ---------------------------------------------------------------- configuration
+# Override any of these in /etc/default/idle-monitor
+IDLE_LIMIT_MIN=${IDLE_LIMIT_MIN:-30}          # minutes of no activity before poweroff
+RX_THRESHOLD_BYTES=${RX_THRESHOLD_BYTES:-32768}  # ssh bytes received per run that counts as "used"
+CPU_THRESHOLD_PCT=${CPU_THRESHOLD_PCT:-8}     # non-idle CPU % that counts as "busy"
+PTY_GRACE_SEC=${PTY_GRACE_SEC:-600}           # how recently a pty must have been touched
+SHUTDOWN_DELAY_MIN=${SHUTDOWN_DELAY_MIN:-2}   # warning window; cancel with `sudo shutdown -c`
+DRY_RUN=${DRY_RUN:-0}                         # 1 = log the decision, never power off
+#BUSY_PROCESS_REGEX=${BUSY_PROCESS_REGEX:-'terraform|pulumi|cdk deploy|sst (deploy|dev|diff)|serverless deploy|ansible-playbook|packer|docker (build|compose build)|apt-get|unattended-upgr|rsync'}
+
+STATE_DIR=${STATE_DIR:-/run/idle-monitor}
+
+# --------------------------------------------------------------------- helpers
+log() { printf '%s\n' "$*"; }   # systemd captures stdout into the journal
+
+# Total bytes received across established inbound SSH sockets. Client -> server
+# traffic is the closest available proxy for "input from a human or their agent".
+ssh_rx_bytes() {
+  local out
+  out=$(ss -tin state established '( sport = :22 )' 2>/dev/null || true)
+  awk 'BEGIN{RS="[ \t\n]+"} /^bytes_received:[0-9]+$/ {split($0,a,":"); s+=a[2]} END{print s+0}' <<<"$out"
+}
+
+ssh_conn_count() {
+  local out
+  out=$(ss -tn state established '( sport = :22 )' 2>/dev/null || true)
+  awk 'NR>1' <<<"$out" | grep -c . || true
+}
+
+# Emits: "<busy_jiffies> <total_jiffies>"
+cpu_counters() {
+  awk '/^cpu / {idle=$5+$6; total=0; for(i=2;i<=NF;i++) total+=$i; print total-idle, total; exit}' /proc/stat
+}
+
+# Newest atime/mtime across all allocated ptys (0 if none).
+newest_pty_touch() {
+  local newest=0 a m p
+  shopt -s nullglob
+  for p in /dev/pts/*; do
+    [[ -c $p ]] || continue
+    read -r a m < <(stat -c '%X %Y' "$p" 2>/dev/null || echo "0 0")
+    if (( a > newest )); then newest=$a; fi
+    if (( m > newest )); then newest=$m; fi
+  done
+  printf '%s\n' "$newest"
+}
+
+shutdown_is_pending() { [[ -e /run/systemd/shutdown/scheduled ]]; }
+
+# ------------------------------------------------------------------------ setup
+mkdir -p "$STATE_DIR"
+now=$(date +%s)
+
+rx_file="$STATE_DIR/ssh-rx"
+conn_file="$STATE_DIR/ssh-conns"
+cpu_file="$STATE_DIR/cpu"
+last_active_file="$STATE_DIR/last-active"
+keep_awake_file="$STATE_DIR/keep-awake"
+
+first_run=0
+[[ -f $last_active_file ]] || first_run=1
+
+reasons=()
+
+# ------------------------------------------------------- signal 1: ssh rx bytes
+rx=$(ssh_rx_bytes)
+delta_rx=0
+if [[ -f $rx_file ]]; then
+  prev_rx=$(cat "$rx_file")
+  delta_rx=$(( rx - prev_rx ))
+  # Counters live on the socket, so a closed connection makes the sum drop.
+  # Treat that as "no measurable input" rather than a negative number.
+  if (( delta_rx < 0 )); then delta_rx=0; fi
+  if (( delta_rx > RX_THRESHOLD_BYTES )); then
+    reasons+=("ssh-rx=${delta_rx}B")
+  fi
+fi
+printf '%s\n' "$rx" > "$rx_file"
+
+# --------------------------------------------------- signal 2: new connections
+conns=$(ssh_conn_count)
+if [[ -f $conn_file ]]; then
+  prev_conns=$(cat "$conn_file")
+  if (( conns > prev_conns )); then
+    reasons+=("new-ssh-connection")
+  fi
+fi
+printf '%s\n' "$conns" > "$conn_file"
+
+# ------------------------------------------------------------- signal 3: cpu
+read -r busy total < <(cpu_counters)
+cpu_pct=0
+if [[ -f $cpu_file ]]; then
+  read -r prev_busy prev_total < "$cpu_file"
+  d_busy=$(( busy - prev_busy ))
+  d_total=$(( total - prev_total ))
+  if (( d_total > 0 )); then
+    cpu_pct=$(( 100 * d_busy / d_total ))
+    if (( cpu_pct >= CPU_THRESHOLD_PCT )); then
+      reasons+=("cpu=${cpu_pct}%")
+    fi
+  fi
+fi
+printf '%s %s\n' "$busy" "$total" > "$cpu_file"
+
+# ------------------------------------------------------------- signal 4: ptys
+pty_touch=$(newest_pty_touch)
+pty_age=-1
+if (( pty_touch > 0 )); then
+  pty_age=$(( now - pty_touch ))
+  if (( pty_age < PTY_GRACE_SEC )); then
+    reasons+=("tty-active=${pty_age}s")
+  fi
+fi
+
+# --------------------------------------------------- signal 5: long-running job
+#if pgrep -f "$BUSY_PROCESS_REGEX" >/dev/null 2>&1; then
+#  reasons+=("long-running-job")
+#fi
+
+# --------------------------------------------------- signal 6: keep-awake lock
+if [[ -f $keep_awake_file ]]; then
+  deadline=$(cat "$keep_awake_file" 2>/dev/null || echo 0)
+  if [[ $deadline =~ ^[0-9]+$ ]] && (( deadline > now )); then
+    reasons+=("keep-awake-until=$(date -d "@$deadline" '+%H:%M')")
+  else
+    rm --force "$keep_awake_file"
+  fi
+fi
+
+# ---------------------------------------------------------------- the decision
+if (( first_run == 1 )); then
+  printf '%s\n' "$now" > "$last_active_file"
+  log "first run since boot; establishing baseline (conns=${conns})"
+  exit 0
+fi
+
+if (( ${#reasons[@]} > 0 )); then
+  printf '%s\n' "$now" > "$last_active_file"
+  log "ACTIVE  rx=${delta_rx}B cpu=${cpu_pct}% conns=${conns} pty_age=${pty_age}s -- ${reasons[*]}"
+  if shutdown_is_pending; then
+    log "activity resumed; cancelling pending shutdown"
+    shutdown -c || true
+  fi
+  exit 0
+fi
+
+last_active=$(cat "$last_active_file")
+idle_sec=$(( now - last_active ))
+idle_min=$(( idle_sec / 60 ))
+
+log "IDLE    rx=${delta_rx}B cpu=${cpu_pct}% conns=${conns} pty_age=${pty_age}s -- idle for ${idle_min}m/${IDLE_LIMIT_MIN}m"
+
+if (( idle_sec < IDLE_LIMIT_MIN * 60 )); then
+  exit 0
+fi
+
+if shutdown_is_pending; then
+  log "shutdown already scheduled; nothing to do"
+  exit 0
+fi
+
+if (( DRY_RUN == 1 )); then
+  log "DRY_RUN=1 -- would power off now"
+  exit 0
+fi
+
+log "no activity for ${idle_min}m -- scheduling poweroff in ${SHUTDOWN_DELAY_MIN}m"
+shutdown -h "+${SHUTDOWN_DELAY_MIN}" \
+  "Idle for ${idle_min} minutes. Shutting down. Cancel with: sudo shutdown -c"

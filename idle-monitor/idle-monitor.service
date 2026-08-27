@@ -1,0 +1,8 @@
+[Unit]
+Description=Power off this development server when it has been idle
+Documentation=file:/usr/local/bin/idle-monitor
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/idle-monitor
+ExecStart=/usr/local/bin/idle-monitor
